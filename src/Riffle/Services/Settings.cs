@@ -24,6 +24,10 @@ public sealed class Settings
     public string DjAmount { get; set; } = "Medium";
     public double DjNewShare { get; set; } = 0.5;
     public bool DjReasons { get; set; } = true;
+    public string? DjPlaylistUrl { get; set; }
+    public long? DjPlaylistId { get; set; }
+    public string? DjPlaylistTitle { get; set; }
+    public bool DjSaveOnKeep { get; set; }
     public string? AccountName { get; set; }
     public bool EvenLoudness { get; set; }
     public string EqPreset { get; set; } = "Flat";

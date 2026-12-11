@@ -300,6 +300,56 @@ public sealed partial class PlayerHost : IDisposable
         }
     }
 
+    // A soundcloud.com page kept open while saving DJ finds, so playlist changes go
+    // through the signed-in session the same way they do on the site.
+    public async Task<SoundCloudSession?> OpenSessionAsync()
+    {
+        if (environment is null || view.CoreWebView2 is not { } engine)
+            return null;
+        var cookies = await engine.CookieManager.GetCookiesAsync("https://soundcloud.com");
+        if (cookies.FirstOrDefault(c => c.Name == "oauth_token")?.Value is not { Length: > 0 } token)
+            return null;
+
+        var page = new WebView2();
+        var host = new Window
+        {
+            Width = 1200, Height = 900, Left = -8000, Top = -8000, WindowStyle = WindowStyle.None,
+            ShowInTaskbar = false, ShowActivated = false, WindowStartupLocation = WindowStartupLocation.Manual,
+            Content = page, Title = "Riffle save",
+        };
+        ShowHidden(host);
+        var session = new SoundCloudSession(page, host, token);
+
+        try
+        {
+            await page.EnsureCoreWebView2Async(environment);
+            page.CoreWebView2.IsMuted = true;
+            Watch(page.CoreWebView2);
+
+            // the site's own requests carry the app key it uses, so ours can too
+            var key = new TaskCompletionSource<string>();
+            page.CoreWebView2.WebResourceRequested += (_, e) =>
+            {
+                if (Uri.TryCreate(e.Request.Uri, UriKind.Absolute, out var uri) && uri.Host == "api-v2.soundcloud.com" &&
+                    System.Web.HttpUtility.ParseQueryString(uri.Query)["client_id"] is { Length: > 0 } id)
+                    key.TrySetResult(id);
+            };
+            page.CoreWebView2.Navigate("https://soundcloud.com/you/sets");
+            if (await Task.WhenAny(key.Task, Task.Delay(20000)) != key.Task)
+            {
+                session.Dispose();
+                return null;
+            }
+            session.ClientId = key.Task.Result;
+            return session;
+        }
+        catch (Exception)
+        {
+            session.Dispose();
+            return null;
+        }
+    }
+
     static string Resource(string name)
     {
         using var stream = Assembly.GetExecutingAssembly().GetManifestResourceStream(name)

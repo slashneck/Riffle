@@ -124,7 +124,8 @@ public partial class SettingsPage : UserControl
 
     void OnChanged(object? sender, PropertyChangedEventArgs e)
     {
-        if (e.PropertyName is nameof(Player.NeverCount) or nameof(Player.SignedIn) or nameof(Player.AccountName) or nameof(Player.AdsBlocked))
+        if (e.PropertyName is nameof(Player.NeverCount) or nameof(Player.SignedIn) or nameof(Player.AccountName) or nameof(Player.AdsBlocked)
+            or nameof(Player.SavingFinds) or nameof(Player.SaveStatus) or nameof(Player.DjPlaylistLabel))
             Fill();
     }
 
@@ -145,6 +146,11 @@ public partial class SettingsPage : UserControl
 
         AccountText.Text = !player.SignedIn ? "Not signed in" : player.AccountName is { } name ? $"Signed in as {name}" : "Signed in to SoundCloud";
         SignOutButton.Visibility = player.SignedIn ? Visibility.Visible : Visibility.Collapsed;
+        CloudTarget.Text = player.DjPlaylistLabel;
+        CloudSave.Content = player.SavingFinds ? "Saving" : "Save now";
+        CloudSave.IsEnabled = CloudChoose.IsEnabled = player.SignedIn && !player.SavingFinds;
+        CloudStatus.Text = player.SaveStatus;
+        CloudStatus.Visibility = player.SaveStatus.Length > 0 ? Visibility.Visible : Visibility.Collapsed;
         AdsToggle.Content = player.AdsBlocked > 0 ? $"Block ads  ·  {player.AdsBlocked:N0} blocked" : "Block ads";
 
         var library = player.Library;
@@ -200,6 +206,23 @@ public partial class SettingsPage : UserControl
         if (!filling && sender is RadioButton { Tag: string amount })
             player.DjAmount = amount;
     }
+
+    void OnChooseCloud(object sender, RoutedEventArgs e)
+    {
+        var menu = new ContextMenu { PlacementTarget = CloudChoose };
+        var fresh = new MenuItem { Header = "A new private playlist", IsCheckable = true, IsChecked = player.DjPlaylistLabel == "Saves to a new private playlist" };
+        fresh.Click += (_, _) => player.ChooseSaveTarget(null);
+        menu.Items.Add(fresh);
+        foreach (var source in player.SaveTargets)
+        {
+            var item = new MenuItem { Header = $"{source.Title}  ·  {source.Owner}", IsCheckable = true, IsChecked = player.DjPlaylistLabel == "Saves to " + source.Title };
+            item.Click += (_, _) => player.ChooseSaveTarget(source);
+            menu.Items.Add(item);
+        }
+        menu.IsOpen = true;
+    }
+
+    void OnSaveCloud(object sender, RoutedEventArgs e) => player.SaveFindsToSoundCloud();
 
     void OnSignOut(object sender, RoutedEventArgs e) => player.SignOut();
 

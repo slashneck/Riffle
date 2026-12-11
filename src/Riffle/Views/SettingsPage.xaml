@@ -76,8 +76,22 @@
                     <TextBlock Grid.Column="2" Text="New songs" FontSize="12" Foreground="{StaticResource SubtleTextBrush}" VerticalAlignment="Center" />
                 </Grid>
                 <CheckBox Style="{StaticResource Toggle}" Content="Say why a song was picked" IsChecked="{Binding DjReasons}" />
+                <Grid Margin="0,8,0,2">
+                    <StackPanel Margin="0,0,140,0" VerticalAlignment="Center">
+                        <TextBlock Text="DJ finds on SoundCloud" FontSize="12.5" />
+                        <TextBlock x:Name="CloudTarget" FontSize="11" Foreground="{StaticResource MutedTextBrush}" TextTrimming="CharacterEllipsis" />
+                    </StackPanel>
+                    <StackPanel Orientation="Horizontal" HorizontalAlignment="Right" Margin="0,0,-8,0">
+                        <Button x:Name="CloudChoose" Style="{StaticResource TextButton}" Content="Choose" Click="OnChooseCloud"
+                                ToolTip="Pick which of your playlists DJ finds go into" />
+                        <Button x:Name="CloudSave" Style="{StaticResource TextButton}" Content="Save now" Click="OnSaveCloud"
+                                ToolTip="Add your DJ finds to the playlist on SoundCloud" />
+                    </StackPanel>
+                </Grid>
+                <CheckBox Style="{StaticResource Toggle}" Content="Also save songs as I keep them" IsChecked="{Binding DjSaveOnKeep}" />
+                <TextBlock x:Name="CloudStatus" Style="{StaticResource Note}" TextWrapping="Wrap" Visibility="Collapsed" />
                 <TextBlock Style="{StaticResource Note}" TextWrapping="Wrap" Margin="0,2,0,0"
-                           Text="Songs you know come back once you haven't heard them for two weeks. New songs come from SoundCloud's related tracks, so SoundCloud sees the pages the DJ looks at. The DJ never plays songs from the playlists you're shuffling, or songs you blocked." />
+                           Text="Songs you know come back once you haven't heard them for two weeks. New songs come from SoundCloud's related tracks, so SoundCloud sees the pages the DJ looks at. The DJ never plays songs from the playlists you're shuffling, or songs you blocked. Saving to SoundCloud only ever adds songs, a few at a time with pauses in between. It isn't an official SoundCloud feature." />
 
                 <TextBlock Text="Hotkeys and overlay" Style="{StaticResource SectionTitle}" />
                 <ItemsControl x:Name="HotkeyRows" />

@@ -81,6 +81,7 @@ public sealed class Player : INotifyPropertyChanged, IDisposable
     DateTime? sleepAt;
     string? listenLabel;
     readonly Dj dj;
+    readonly PlaylistSaver cloud;
     readonly Dictionary<long, string> pickReasons = [];
     int sinceDj;
     bool picking, waitingForPick;
@@ -105,6 +106,9 @@ public sealed class Player : INotifyPropertyChanged, IDisposable
 
         Theme.Still = settings.UltraPerformance;
         dj = new Dj(library, host, settings, ReadTrack);
+        cloud = new PlaylistSaver(host, settings);
+        cloud.Said += text => { SaveStatus = text; Changed(nameof(SaveStatus)); Changed(nameof(DjPlaylistLabel)); ShowNotice(text); };
+        cloud.BusyChanged += () => Changed(nameof(SavingFinds));
         slowLoad.Tick += (_, _) => { slowLoad.Stop(); SetLoadingSlowly(true); };
 
         if (library.Queue is { Order.Count: > 0 } state)
@@ -451,11 +455,56 @@ public sealed class Player : INotifyPropertyChanged, IDisposable
             finds.Tracks.Insert(0, track.Id);
             finds.Art = track.Art ?? finds.Art;
             dj.Learn(track, DjLesson.Keep);
+            if (settings.DjSaveOnKeep && SignedIn)
+                cloud.Add([track.Id], now: false);
         }
         Tiles.FirstOrDefault(t => t.Source == finds)?.Refresh();
         Library.Save();
         Changed(nameof(IsKept));
         ShowNotice("Kept in DJ finds");
+    }
+
+    // ---- DJ finds on SoundCloud ----
+
+    public bool SavingFinds => cloud.Busy;
+    public string SaveStatus { get; private set; } = "";
+    public string DjPlaylistLabel => settings.DjPlaylistUrl is null && settings.DjPlaylistId is null
+        ? "Saves to a new private playlist"
+        : $"Saves to {settings.DjPlaylistTitle ?? "your playlist"}";
+
+    public bool DjSaveOnKeep
+    {
+        get => settings.DjSaveOnKeep;
+        set { settings.DjSaveOnKeep = value; settings.Save(); Changed(); }
+    }
+
+    // Your own playlists Riffle knows about. SoundCloud says no to anyone else's.
+    public IReadOnlyList<Source> SaveTargets => Library.Sources.Where(s => s.Url.Contains("/sets/", StringComparison.Ordinal)).ToList();
+
+    public void ChooseSaveTarget(Source? source)
+    {
+        settings.DjPlaylistUrl = source?.Url;
+        settings.DjPlaylistId = null;
+        settings.DjPlaylistTitle = source?.Title;
+        settings.Save();
+        Changed(nameof(DjPlaylistLabel));
+    }
+
+    public void SaveFindsToSoundCloud()
+    {
+        if (!SignedIn)
+        {
+            ShowNotice("Sign in to save to SoundCloud");
+            return;
+        }
+        var finds = Library.Sources.FirstOrDefault(s => s.Url == Library.DjFindsUrl)?.Tracks ?? [];
+        if (finds.Count == 0)
+        {
+            ShowNotice("No DJ finds to save yet");
+            return;
+        }
+        // newest finds are first in Riffle, they go last on SoundCloud
+        cloud.Add(Enumerable.Reverse(finds).ToList(), now: true);
     }
 
     // ---- blocked songs ----
