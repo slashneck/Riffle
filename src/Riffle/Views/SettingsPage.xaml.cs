@@ -224,6 +224,16 @@ public partial class SettingsPage : UserControl
 
     void OnSaveCloud(object sender, RoutedEventArgs e) => player.SaveFindsToSoundCloud();
 
+    void OnPage(object sender, RoutedEventArgs e)
+    {
+        if (sender is not RadioButton { Tag: string name } || PagePlayback is null)
+            return;
+        foreach (var page in new FrameworkElement[] { PagePlayback, PageDj, PageKeys, PageApp })
+            page.Visibility = page.Name == name ? Visibility.Visible : Visibility.Collapsed;
+        BlockedPage.Visibility = Visibility.Collapsed;
+        PageScroller.ScrollToTop();
+    }
+
     void OnSignOut(object sender, RoutedEventArgs e) => player.SignOut();
 
     void OnQuit(object sender, RoutedEventArgs e) => window.RequestQuit();

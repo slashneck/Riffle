@@ -32,6 +32,8 @@ public partial class LibraryPage : UserControl
     SourceTile? pressed;
     Point pressedAt;
     bool dragged;
+    string shelf = Shelves.Playlists;
+    System.Windows.Data.ListCollectionView shown = null!;
 
     public LibraryPage()
     {
@@ -43,7 +45,8 @@ public partial class LibraryPage : UserControl
     {
         player = target;
         window = owner;
-        Tiles.ItemsSource = player.Tiles;
+        shown = new System.Windows.Data.ListCollectionView(player.Tiles) { Filter = t => ((SourceTile)t).Source.Tab == shelf };
+        Tiles.ItemsSource = shown;
         player.PropertyChanged += OnChanged;
         player.Tiles.CollectionChanged += (_, change) =>
         {
@@ -61,7 +64,11 @@ public partial class LibraryPage : UserControl
         {
             case nameof(Player.UltraPerformance):
                 Tiles.ItemsSource = null;
-                Tiles.ItemsSource = player.Tiles;
+                Tiles.ItemsSource = shown;
+                break;
+            case nameof(Player.Tiles):
+                shown.Refresh();
+                UpdateAll();
                 break;
             case nameof(Player.ShuffleLabel):
             case nameof(Player.SelectionDetail):
@@ -76,8 +83,15 @@ public partial class LibraryPage : UserControl
     void UpdateAll()
     {
         bool any = player.HasSources;
-        Welcome.Visibility = any ? Visibility.Collapsed : Visibility.Visible;
+        Welcome.Visibility = shown.IsEmpty ? Visibility.Visible : Visibility.Collapsed;
         ActionArea.Visibility = any ? Visibility.Visible : Visibility.Collapsed;
+        (WelcomeTitle.Text, WelcomeText.Text, LinkBox.Tag) = shelf switch
+        {
+            Shelves.Albums => ("Albums and EPs", "Paste an album or EP link, or an artist's link to pick from their albums.", "Paste an album link, or an artist to pick from"),
+            Shelves.Artists => ("Whole artists", "Paste an artist's link and all their uploads join the shuffle. Reposts stay out.", "Paste an artist link and press Enter"),
+            _ => ("Bring in your music", "Paste a playlist link and press Enter. It stays here until you remove it.", "Paste a playlist link and press Enter"),
+        };
+        AccountButton.Visibility = shelf == Shelves.Playlists ? Visibility.Visible : Visibility.Collapsed;
 
         ShuffleButton.Content = player.ShuffleLabel;
         ShuffleButton.IsEnabled = player.CanShuffle;
@@ -107,13 +121,28 @@ public partial class LibraryPage : UserControl
         try
         {
             var link = await player.UnderstandLinkAsync(text);
+            if (shelf == Shelves.Artists)
+            {
+                if (link.User is not { } user || link.Kind is LinkKind.Invalid or LinkKind.Playlist or LinkKind.Likes)
+                    Note(link.Kind == LinkKind.Playlist ? "That's a playlist, add it under Playlists" : "That isn't a SoundCloud artist link");
+                else if (player.Library.Sources.Any(s => s.Url == $"https://soundcloud.com/{user}/tracks"))
+                    Note("Already in your artists");
+                else
+                    _ = player.AddAsync(new SoundCloudLink(LinkKind.Tracks, $"https://soundcloud.com/{user}/tracks", user));
+                return;
+            }
+            if (shelf == Shelves.Albums && link.Kind == LinkKind.Profile)
+            {
+                await ShowPickerAsync(link, null, albums: true);
+                return;
+            }
             switch (link.Kind)
             {
                 case LinkKind.Invalid:
-                    Note("That isn't a SoundCloud playlist link");
+                    Note(shelf == Shelves.Albums ? "That isn't a SoundCloud album link" : "That isn't a SoundCloud playlist link");
                     break;
                 case LinkKind.Track:
-                    Note("That's a single song. Open the playlist and copy its link.");
+                    Note(shelf == Shelves.Albums ? "That's a single song. Open the album and copy its link." : "That's a single song. Open the playlist and copy its link.");
                     break;
                 case LinkKind.Profile:
                     await ShowPickerAsync(link, null);
@@ -121,7 +150,7 @@ public partial class LibraryPage : UserControl
                 default:
                     if (player.Library.Sources.Any(s => s.Url == link.Url))
                         Note("Already in your library");
-                    _ = player.AddAsync(link);
+                    _ = player.AddAsync(link, shelf);
                     break;
             }
         }
@@ -153,16 +182,18 @@ public partial class LibraryPage : UserControl
         await ShowPickerAsync(default, "https://soundcloud.com/you/sets");
     }
 
-    async Task ShowPickerAsync(SoundCloudLink profile, string? page)
+    async Task ShowPickerAsync(SoundCloudLink profile, string? page, bool albums = false)
     {
-        Note("Looking for playlists");
-        var found = await player.FindPlaylistsAsync(profile, page, n => Note($"Found {n} playlists"));
+        var what = albums ? "albums" : "playlists";
+        Note($"Looking for {what}");
+        var found = await player.FindPlaylistsAsync(profile, page, n => Note($"Found {n} {what}"), albums);
         Note("");
         if (found.Count == 0)
         {
-            Note("No playlists found there");
+            Note($"No {what} found there");
             return;
         }
+        pickingAlbums = albums;
 
         var have = player.Library.Sources.Select(s => s.Url).ToHashSet();
         PickerList.ItemsSource = found.Select(f => new PickerRow(
@@ -178,7 +209,20 @@ public partial class LibraryPage : UserControl
         if (PickerList.ItemsSource is not IEnumerable<PickerRow> rows)
             return;
         foreach (var row in rows.Where(r => r.Picked && r.Available))
-            _ = player.AddAsync(row.Link);
+            _ = player.AddAsync(row.Link, pickingAlbums ? Shelves.Albums : Shelves.Playlists);
+    }
+
+    bool pickingAlbums;
+
+    void OnShelf(object sender, RoutedEventArgs e)
+    {
+        if (sender is not RadioButton { Tag: string picked } || shown is null)
+            return;
+        shelf = picked;
+        Note("");
+        shown.Refresh();
+        UpdateAll();
+        TileScroller.ScrollToTop();
     }
 
     void OnShuffle(object sender, RoutedEventArgs e)
@@ -230,8 +274,9 @@ public partial class LibraryPage : UserControl
 
         int column = at.X > Tiles.ActualWidth / 2 ? 1 : 0;
         int row = Math.Max(0, (int)(at.Y / TileHeight));
-        int target = Math.Min(row * 2 + column, player.Tiles.Count - 1);
-        player.MoveTile(pressed, target);
+        var visible = shown.Cast<SourceTile>().ToList();
+        if (visible.Count > 0)
+            player.MoveTile(pressed, player.Tiles.IndexOf(visible[Math.Min(row * 2 + column, visible.Count - 1)]));
 
         // keep the spot under the mouse in view when dragging to the edges
         var inView = e.GetPosition(TileScroller);
@@ -303,6 +348,14 @@ public partial class LibraryPage : UserControl
             }
         };
         menu.Items.Add(open);
+
+        if (tile.Source.Url.Contains("/sets/", StringComparison.Ordinal))
+        {
+            bool album = tile.Source.Tab == Shelves.Albums;
+            var move = new MenuItem { Header = album ? "Move to Playlists" : "Move to Albums & EPs" };
+            move.Click += (_, _) => player.MoveToShelf(tile, album ? Shelves.Playlists : Shelves.Albums);
+            menu.Items.Add(move);
+        }
 
         var remove = new MenuItem { Header = "Remove", Tag = "" };
         remove.Click += (_, _) => player.RemoveSource(tile);

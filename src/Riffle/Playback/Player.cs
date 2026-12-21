@@ -35,9 +35,13 @@ public sealed class SourceTile : INotifyPropertyChanged
                 return status;
             if (Count == 0)
                 return "Empty or private";
-            return Source.Url.EndsWith("/likes", StringComparison.Ordinal)
-                ? $"{Source.Owner}  ·  {Count:N0} songs"
-                : $"{Count:N0} songs";
+            if (Source.Url.EndsWith("/likes", StringComparison.Ordinal))
+                return $"{Source.Owner}  ·  {Count:N0} songs";
+            if (Source.Tab == Shelves.Artists)
+                return Count == 1 ? "1 upload" : $"{Count:N0} uploads";
+            if (Source.Tab == Shelves.Albums && Source.Owner.Length > 0)
+                return $"{Source.Owner}  ·  {Count:N0} songs";
+            return $"{Count:N0} songs";
         }
     }
 
@@ -1370,15 +1374,23 @@ public sealed class Player : INotifyPropertyChanged, IDisposable
         }
     }
 
-    public Task AddAsync(SoundCloudLink link) => AddSourceAsync(link);
+    public Task AddAsync(SoundCloudLink link, string shelf = Shelves.Playlists) => AddSourceAsync(link, shelf);
+
+    public void MoveToShelf(SourceTile tile, string shelf)
+    {
+        tile.Source.Shelf = shelf;
+        tile.Refresh();
+        Library.Save();
+        Changed(nameof(Tiles));
+    }
 
     // Only lists what's there. Nothing gets added or loaded until it's picked.
-    public async Task<List<(string Title, SoundCloudLink Link)>> FindPlaylistsAsync(SoundCloudLink profile, string? page, Action<int>? status)
+    public async Task<List<(string Title, SoundCloudLink Link)>> FindPlaylistsAsync(SoundCloudLink profile, string? page, Action<int>? status, bool albums = false)
     {
         List<(string Url, string Title)> found;
         try
         {
-            found = await Host.ScanLinksAsync(page ?? profile.Url + "/sets", status, CancellationToken.None);
+            found = await Host.ScanLinksAsync(page ?? profile.Url + (albums ? "/albums" : "/sets"), status, CancellationToken.None);
         }
         catch (Exception)
         {
@@ -1387,7 +1399,7 @@ public sealed class Player : INotifyPropertyChanged, IDisposable
 
         var user = profile.User ?? Host.LastUser;
         var list = new List<(string Title, SoundCloudLink Link)>();
-        if (!string.IsNullOrEmpty(user))
+        if (!string.IsNullOrEmpty(user) && !albums)
             list.Add(("Likes", new SoundCloudLink(LinkKind.Likes, $"https://soundcloud.com/{user}/likes", user)));
 
         foreach (var (url, title) in found)
@@ -1412,10 +1424,10 @@ public sealed class Player : INotifyPropertyChanged, IDisposable
         Library.Sources.Insert(target, tile.Source);
     }
 
-    async Task AddSourceAsync(SoundCloudLink link)
+    async Task AddSourceAsync(SoundCloudLink link, string shelf)
     {
         var existing = Library.Sources.FirstOrDefault(s => s.Url == link.Url);
-        var source = existing ?? new Source { Url = link.Url, Title = Fallback(link), Owner = link.User ?? "" };
+        var source = existing ?? new Source { Url = link.Url, Title = Fallback(link), Owner = link.User ?? "", Shelf = shelf == Shelves.Albums ? shelf : null };
         SourceTile tile;
         if (existing is null)
         {
@@ -1433,7 +1445,7 @@ public sealed class Player : INotifyPropertyChanged, IDisposable
     static string Fallback(SoundCloudLink link) => link.Kind switch
     {
         LinkKind.Likes => "Likes",
-        LinkKind.Tracks => "Tracks",
+        LinkKind.Tracks => link.User ?? "Uploads",
         _ => link.Url.Split('/').Last().Replace('-', ' '),
     };
 
@@ -1459,6 +1471,8 @@ public sealed class Player : INotifyPropertyChanged, IDisposable
                 source.Title = title;
             if (owner is not null)
                 source.Owner = owner;
+            if (owner is not null && source.Tab == Shelves.Artists)
+                source.Title = owner;
             source.Art = picture ?? source.Art;
             tile.Refresh();
 

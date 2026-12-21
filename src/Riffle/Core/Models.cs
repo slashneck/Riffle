@@ -48,6 +48,17 @@ public sealed class Source
     public List<long> Tracks { get; set; } = [];
     public double Weight { get; set; } = 1;
     public DateTime Synced { get; set; }
+    public string? Shelf { get; set; }
+
+    // Which Library tab it sits in. An artist's uploads always go under Artists.
+    public string Tab => Url.EndsWith("/tracks", StringComparison.Ordinal) ? Shelves.Artists : Shelf == Shelves.Albums ? Shelves.Albums : Shelves.Playlists;
+}
+
+public static class Shelves
+{
+    public const string Playlists = "Playlists";
+    public const string Albums = "Albums";
+    public const string Artists = "Artists";
 }
 
 public sealed class SavedMix
