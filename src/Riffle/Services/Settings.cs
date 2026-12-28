@@ -29,6 +29,11 @@ public sealed class Settings
     public string? DjPlaylistTitle { get; set; }
     public bool DjSaveOnKeep { get; set; }
     public string? AccountName { get; set; }
+    public bool MonthlyRecap { get; set; }
+    public DateTime? RecapSince { get; set; }
+    public int RecapMonths { get; set; }
+    public string CardSkin { get; set; } = "strips";
+    public List<string> UnlockedSkins { get; set; } = [];
     public bool EvenLoudness { get; set; }
     public string EqPreset { get; set; } = "Flat";
     public List<Riffle.Core.EqBand> Bands { get; set; } = Riffle.Core.EqBand.Default();

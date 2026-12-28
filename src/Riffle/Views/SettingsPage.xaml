@@ -192,8 +192,21 @@
 
                     <TextBlock Text="Your listening" Style="{StaticResource SectionTitle}" Margin="2,18,0,6" />
                     <Border Style="{StaticResource Card}">
-                        <TextBlock x:Name="Stats" FontSize="12.5" Margin="0,4" />
+                        <StackPanel>
+                            <TextBlock x:Name="Stats" FontSize="12.5" Margin="0,4" />
+                            <Grid Margin="0,2">
+                                <TextBlock Text="Share card" FontSize="12.5" VerticalAlignment="Center" />
+                                <Button Style="{StaticResource TextButton}" Content="Make a card" HorizontalAlignment="Right" Margin="0,0,-8,0" Click="OnCard" />
+                            </Grid>
+                            <CheckBox Style="{StaticResource Toggle}" Content="Monthly recap" IsChecked="{Binding MonthlyRecap}" />
+                            <Grid x:Name="RecapHistory" Margin="0,2">
+                                <TextBlock Text="Recap history" FontSize="12.5" VerticalAlignment="Center" />
+                                <Button Style="{StaticResource TextButton}" Content="Delete" HorizontalAlignment="Right" Margin="0,0,-8,0" Click="OnDeleteRecap"
+                                        AutomationProperties.Name="Delete recap history" />
+                            </Grid>
+                        </StackPanel>
                     </Border>
+                    <TextBlock Style="{StaticResource CardNote}" Text="With the monthly recap on, Riffle notes each song you play and when, so it can make a card for every month. The list stays on this PC. It starts when you switch it on and can't look back." />
 
                     <Grid Margin="2,18,0,0">
                         <TextBlock x:Name="VersionText" Style="{StaticResource Note}" VerticalAlignment="Center" />

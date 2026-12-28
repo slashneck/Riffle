@@ -1,0 +1,360 @@
+<!doctype html>
+<meta charset="utf-8">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; img-src data:; style-src 'unsafe-inline'; script-src 'unsafe-inline'">
+<title>Riffle cards</title>
+<style>
+*{margin:0;padding:0;box-sizing:border-box}
+html,body{background:#0b0c0f;overflow:hidden;user-select:none}
+#card{width:1600px;height:720px;position:relative;overflow:hidden;transform-origin:0 0;font-family:"Segoe UI Variable Text","Segoe UI"}
+#card.locked{filter:grayscale(.55) brightness(.42)}
+#lock{position:absolute;left:0;top:0;width:1600px;height:720px;transform-origin:0 0;display:none;place-content:center;text-align:center;color:#fff;font-family:"Segoe UI Variable Display","Segoe UI"}
+#lock b{font-size:64px;letter-spacing:-2px}#lock p{font-size:32px;margin-top:6px}
+.cov{display:block;width:100%;aspect-ratio:1;object-fit:cover}
+.brand{display:flex;align-items:center;gap:16px;flex:none}
+.brand b{display:block;font:700 40px/1 "Segoe UI Variable Display","Segoe UI";letter-spacing:-1.5px}
+.brand span{display:block;font:400 18px/1.33 "Segoe UI";margin-top:5px;white-space:nowrap}
+.cut,li b,li strong,li span{white-space:nowrap;overflow:hidden;text-overflow:ellipsis;min-width:0}
+li{list-style:none}li b,li strong{flex:0 1 auto}li span{flex:0 6 auto}li i{flex:none;padding-left:18px}
+i{font-style:normal}
+</style>
+<div id="card"></div>
+<div id="lock"><b></b><p></p></div>
+<script>
+'use strict';
+const DISP = '"Segoe UI Variable Display","Segoe UI"', ROM = '"Palatino Linotype",Palatino,Georgia', LINK = 'github.com/slashneck/Riffle';
+const card = document.getElementById('card'), lock = document.getElementById('lock');
+
+// ---- small helpers ----
+
+const esc = s => String(s).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]);
+const letters = s => [...new Intl.Segmenter('en', { granularity: 'grapheme' }).segment(s)].map(x => x.segment);
+const short = (s, n) => { const l = letters(s); return l.length > n ? l.slice(0, n - 1).join('').trimEnd() + '…' : s; };
+const num = n => n.toLocaleString('en-US');
+const many = (n, one, more) => num(n) + ' ' + (n === 1 ? one : more ?? one + 's');
+const th = n => n + (n % 100 > 10 && n % 100 < 14 ? 'th' : ['th', 'st', 'nd', 'rd'][n % 10] ?? 'th');
+const range = n => [...Array(n).keys()];
+const cover = s => `<img class="cov" src="${s.cover}" alt="">`;
+
+// the same picture every time for the same card
+function dice(seed) {
+  return () => { seed = seed + 0x6D2B79F5 | 0; let t = Math.imul(seed ^ seed >>> 15, 1 | seed); t = t + Math.imul(t ^ t >>> 7, 61 | t) ^ t; return ((t ^ t >>> 14) >>> 0) / 4294967296; };
+}
+
+const strokes = (a, b) => `<g fill="${a}"><rect width="76" height="15" rx="7.5"/><rect y="46" width="76" height="15" rx="7.5"/></g><g fill="${b}"><rect x="26" y="23" width="78" height="15" rx="7.5"/><rect x="26" y="69" width="78" height="15" rx="7.5"/></g>`;
+const mark = (a, b, w = 64) => `<svg style="width:${w}px;display:block;flex:none" viewBox="0 0 104 84">${strokes(a, b)}</svg>`;
+const brand = (a, b, ink, w = 58) => `<div class="brand" style="color:${ink}">${mark(a, b, w)}<div><b>riffle</b><span>${LINK}</span></div></div>`;
+
+// The bars are days in a month card and songs in an all time card, scaled so the biggest is 9.
+const scaled = d => { const top = Math.max(1, ...d.bars); return d.bars.map(v => v / top * 9); };
+const barNote = (d, what) => d.month ? `${what} is a day. The ${what === 'Every tower' ? 'tallest' : 'longest'}: the ${th(d.busiest)}` : `${what} is a song you play`;
+const fresh = d => d.month ? ['New to you', many(d.fresh, 'song')] : ['In rotation', many(d.different, 'song')];
+const find = (d, yes, no) => d.find ? yes(esc(d.find.title)) : no(num(d.different));
+
+// data-fit shrinks one line until it fits, data-box a block of text until it's low enough
+function fit() {
+  for (const el of card.querySelectorAll('[data-fit]')) {
+    const start = parseFloat(getComputedStyle(el).fontSize);
+    for (let s = start; el.scrollWidth > el.clientWidth + 1 && s > start * el.dataset.fit; s -= start * .03)
+      el.style.fontSize = s + 'px';
+  }
+  for (const el of card.querySelectorAll('[data-box]')) {
+    const [high, least] = el.dataset.box.split(' ').map(Number), start = parseFloat(getComputedStyle(el).fontSize);
+    let s = start;
+    while ((el.offsetHeight > high + 1 || el.scrollWidth > el.clientWidth + 1) && s > start * least)
+      el.style.fontSize = (s -= start * .03) + 'px';
+    if (el.offsetHeight > high + 1 || el.scrollWidth > el.clientWidth + 1) {
+      const line = parseFloat(getComputedStyle(el).lineHeight);
+      Object.assign(el.style, { overflowWrap: 'anywhere', display: '-webkit-box', webkitBoxOrient: 'vertical', webkitLineClamp: Math.max(1, Math.floor(high / line + .05)), overflow: 'hidden' });
+    }
+  }
+}
+
+const skins = {};
+
+// ---- strips: the cover, dealt like the logo ----
+
+skins.strips = d => {
+  const top = d.songs[0], plain = top.sat < .16;
+  const h = plain ? (d.month ? 17 : 175) : top.hue, s = plain ? 75 : Math.round(Math.min(.95, Math.max(.45, top.sat * 1.25)) * 100);
+  const a1 = `hsl(${h} ${s}% 68%)`, a2 = `hsl(${(h + 14) % 360} ${s}% 80%)`;
+  const ends = [560, 612, 548, 624, 566];
+  const art = ends.map((e, i) => {
+    const y = -4 + i * 81;
+    return `<clipPath id="c${i}"><rect x="-60" y="${y}" width="${e + 60}" height="70" rx="35"/></clipPath><g clip-path="url(#c${i})"><image href="${top.cover}" x="${i % 2 ? 0 : -34}" y="-128" width="664" height="664" preserveAspectRatio="xMidYMid slice"/><rect x="-60" y="${y}" width="${e + 60}" height="70" fill="url(#sheen)"/></g>`;
+  }).join('');
+  const bars = d.songs.map((t, i) => `<li class="bar ${i % 2 ? 'b' : 'a'}" style="width:${Math.max(450, t.plays / top.plays * 820).toFixed(0)}px"><s>${cover(t)}</s><b>${esc(t.title)}</b><span>${esc(t.artist)}</span><i>${num(t.plays)}</i></li>`).join('');
+  const most = Math.max(...d.bars);
+  const wave = d.month ? `<div class="wave">${d.bars.map(v => `<u style="height:${Math.max(7, v / Math.max(1, most) * 70).toFixed(0)}px"${v === most ? ' class="hi"' : ''}></u>`).join('')}</div><p class="cap">Every day of the month. Biggest day: the ${th(d.busiest)}</p>` : '';
+  const facts = [
+    ['Top artist', d.topArtist.name, many(d.topArtist.plays, 'play')],
+    d.find ? [d.month ? 'Best DJ find' : 'Favorite DJ find', d.find.title, `by ${d.find.artist}, ${many(d.find.plays, 'play')}`] : ['On average', many(Math.round(d.plays / d.different), 'play'), 'for every song'],
+    [...fresh(d), d.month ? `out of ${num(d.different)}` : `from ${many(d.artists, 'artist')}`],
+  ].map(([k, v, s]) => `<div><small>${k}</small><strong class="cut" data-fit=".75">${esc(v)}</strong><em class="cut">${esc(s)}</em></div>`).join('');
+  return `<style>#card{background:#0c0b0e;color:#f6f3ef}
+.amb{position:absolute;inset:0;background:radial-gradient(900px 620px at 260px 120px,hsl(${h} ${s * .6}% 20%),transparent 75%),radial-gradient(1000px 640px at 1500px 760px,hsl(${(h + 330) % 360} 38% 17%),transparent 72%),radial-gradient(700px 420px at 900px -80px,hsl(${(h + 18) % 360} ${s * .5}% 14%),transparent 75%)}
+.art{position:absolute;left:0;top:0;filter:drop-shadow(0 14px 30px #0007)}
+.hero{position:absolute;left:56px;bottom:${d.month ? 50 : 92}px;width:560px}.hero p{font-size:22px;color:#d8d2cd}.hero h2{font:650 56px/1.08 ${DISP};letter-spacing:-.025em;margin:2px 0 4px}
+.wave{display:flex;align-items:center;gap:6px;height:70px;margin-top:22px;width:500px}.wave u{flex:1;border-radius:5px;background:#ffffff4d}.wave .hi{background:${a1}}.hero .cap{font-size:18px;color:#b9b2ad;margin-top:8px}
+.main{position:absolute;left:690px;right:56px;top:46px;bottom:46px;display:flex;flex-direction:column;justify-content:space-between}
+.head{display:flex;justify-content:space-between;align-items:flex-start}h1{font:700 84px/.95 ${DISP};letter-spacing:-3px}.head p{font-size:26px;color:#d8d2cd;margin-top:14px}.head p b{color:${a1};font-weight:650}
+.logo{display:grid;grid-template-columns:auto 1fr;column-gap:20px;align-items:center}.logo svg{width:76px;overflow:visible;filter:drop-shadow(0 0 18px hsl(${h} ${s}% 68% / .4))}.logo b{font:700 52px/1 ${DISP};letter-spacing:-2px;padding-bottom:7px}.logo span{grid-column:1/3;font-size:18.5px;color:#cbc4bf;margin-top:9px;text-align:right}
+ul{display:flex;flex-direction:column;gap:10px}.bar{height:56px;border-radius:28px;display:flex;align-items:center;padding:0 24px 0 7px;color:hsl(${h} 50% 9%)}.bar.a{background:linear-gradient(90deg,${a1},${a2})}.bar.b{background:linear-gradient(90deg,#fffaf4,#e9e3de);margin-left:36px}
+.bar s{width:42px;height:42px;border-radius:50%;margin-right:14px;flex:none;overflow:hidden}.bar b{font-size:24px;font-weight:650;letter-spacing:-.3px}.bar span{font-size:20px;margin-left:12px;opacity:.76}.bar i{font:700 25px ${DISP};margin-left:auto}
+.facts{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:24px}.facts small{font-size:19px;color:#b9b2ad}.facts strong{display:block;font:650 33px/1.32 ${DISP};letter-spacing:-.8px;margin-top:0}.facts em{display:block;font-style:normal;font-size:19px;color:#d8d2cd}</style>
+<div class="amb"></div><svg class="art" width="700" height="410"><defs><linearGradient id="sheen" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#fff" stop-opacity=".10"/><stop offset=".5" stop-color="#fff" stop-opacity="0"/><stop offset="1" stop-color="#000" stop-opacity=".12"/></linearGradient></defs>${art}</svg>
+<div class="hero"><p>Most played song</p><h2 data-box="${d.month ? 64 : 126} .6">${esc(top.title)}</h2><p class="cut">${esc(top.artist)}</p>${wave}</div>
+<div class="main"><div class="head"><div><h1>${d.name}</h1><p><b>${d.hours}</b> of music, ${many(d.plays, 'play')}</p></div><div class="logo">${mark(a1, '#fff', 76)}<b>riffle</b><span>${LINK}</span></div></div><ul>${bars}</ul><div class="facts">${facts}</div></div>`;
+};
+
+// ---- the hand ----
+
+skins.hand = d => {
+  const rank = ['A', 'K', 'Q', 'J', '10'];
+  const cards = [4, 3, 2, 1, 0].map((i, k) => {
+    const ink = i % 2 ? '#17151a' : '#c8281e', ix = `${rank[i]}${mark(ink, ink, 30)}`;
+    return `<div class="c" style="transform:rotate(${-26 + k * 13}deg);color:${ink}"><div class="ix">${ix}</div><div class="pic">${cover(d.songs[i])}</div><div class="nm" data-box="108 .55">${esc(d.songs[i].title)}</div><div class="ix r">${ix}</div></div>`;
+  }).join('');
+  const rows = d.songs.map((t, i) => `<li><em>${rank[i]}</em><strong>${esc(t.title)}</strong><span>${esc(t.artist)}</span><i>${num(t.plays)}</i></li>`).join('');
+  const pat = range(9).flatMap(y => range(17).map(x => `<g transform="translate(${(x - 1) * 104 + y % 2 * 52} ${y * 84})"><rect width="44" height="9" rx="4.5"/><rect x="15" y="14" width="44" height="9" rx="4.5"/><rect y="28" width="44" height="9" rx="4.5"/><rect x="15" y="42" width="44" height="9" rx="4.5"/></g>`)).join('');
+  return `<style>#card{background:#c8281e;color:#fff6e8}.pat{position:absolute;inset:0;fill:#b41f16}
+.c{position:absolute;left:330px;top:150px;width:290px;height:420px;background:#fffaf0;border-radius:20px;transform-origin:50% 150%;box-shadow:-10px 12px 26px #5a0a0566}
+.ix{position:absolute;left:14px;top:12px;font:700 46px/1 Georgia;display:flex;flex-direction:column;align-items:center;gap:8px;width:46px;letter-spacing:-3px}.ix.r{left:auto;top:auto;right:14px;bottom:12px;transform:rotate(180deg)}
+.pic{position:absolute;left:68px;right:26px;top:26px;border-radius:10px;overflow:hidden}.nm{position:absolute;left:24px;right:66px;top:246px;font:700 35px/1.04 Georgia;letter-spacing:-1px}
+.m{position:absolute;left:940px;right:60px;top:46px;bottom:44px;display:flex;flex-direction:column;justify-content:space-between}h1{font:700 72px/1 Georgia;letter-spacing:-.04em;white-space:nowrap}.m p{font-size:24px;margin-top:12px}
+li{display:flex;align-items:center;height:62px;border-top:2px solid #ffffff3d}li em{font:700 34px Georgia;width:66px;flex:none;letter-spacing:-2px}li strong{font:700 27px/1.3 Georgia}li span{font-size:20px;margin-left:12px;color:#ffe0d2}li i{font:700 30px Georgia;margin-left:auto}</style>
+<svg class="pat" width="1600" height="720">${pat}</svg>${cards}<div class="m"><div><h1 data-fit=".5">${d.month ? d.name + '’s hand' : 'My best hand'}</h1><p>${d.hours}, ${many(d.plays, 'play')}, shuffled fair</p></div><ul>${rows}</ul><div><p class="cut">Top artist <b>${esc(d.topArtist.name)}</b></p><p class="cut" style="margin:0">${find(d, f => `Wild card <b>${f}</b>, best DJ find`, n => `Dealt from <b>${n}</b> different songs`)}</p></div>${brand('#fff6e8', '#ffb59b', '#fff6e8')}</div>`;
+};
+
+// ---- departures ----
+
+skins.departures = d => {
+  const wide = (list, least, most) => Math.min(most, Math.max(least, ...list.map(s => letters(s).length)));
+  const cells = (s, n, size, c = '') => { const l = letters(short(s, n).toUpperCase()); return `<div class="g" style="--w:${size}px">${range(n).map(i => `<q class="${c}">${l[i] && l[i] !== ' ' ? esc(l[i]) : '&nbsp;'}</q>`).join('')}</div>`; };
+  const songs = wide(d.songs.map(s => s.title), 14, 21), artists = wide(d.songs.map(s => s.artist), 11, 16), digits = Math.max(2, String(d.songs[0].plays).length);
+  const rows = d.songs.map((t, i) => {
+    const pick = d.find?.title === t.title, note = pick ? 'DJ pick' : ['On repeat', 'Boarding', 'Boarding', 'On time', 'Final call'][i];
+    return `<div class="row">${cells(String(t.plays), digits, digits > 3 ? 23 : digits > 2 ? 32 : 39, 'y')}${cells(t.title, songs, 602 / songs - 4)}${cells(t.artist, artists, 473 / artists - 4)}<em class="${pick ? 'p' : ''}">${note}</em></div>`;
+  }).join('');
+  const [k, v] = fresh(d);
+  return `<style>#card{background:linear-gradient(180deg,#24272b,#15171a);color:#f4f1e8;font-family:Bahnschrift,"Segoe UI"}
+.top{position:absolute;left:0;right:0;top:0;height:136px;background:#ffc61a;color:#17181a;display:flex;align-items:center;padding:0 56px;gap:28px}.top h1{font:700 82px/1 Bahnschrift;letter-spacing:-2px}.top p{font-size:27px;line-height:1.2}.top .brand{margin-left:auto}
+.hd,.row{display:grid;grid-template-columns:120px 624px 500px 1fr;align-items:center}.bd{position:absolute;left:56px;right:56px;top:154px}.hd{font-size:20px;color:#b7bbc1;margin-bottom:8px}.row{margin-bottom:19px}
+.g{display:flex;gap:4px}q{quotes:none;width:var(--w);height:62px;border-radius:5px;background:linear-gradient(180deg,#0b0c0e 0 48.5%,#000 48.5% 51.5%,#1a1c20 51.5%);box-shadow:0 1px 0 #ffffff24;display:grid;place-items:center;font:600 min(40px,calc(var(--w)*1.28))/1 Bahnschrift,"Segoe UI";overflow:hidden}q::before,q::after{content:none}q.y{color:#ffc61a}
+.row em{font:600 26px Bahnschrift;color:#ffc61a}.row em.p{color:#7fe0a8}
+.ft{position:absolute;left:56px;right:56px;bottom:32px;display:flex;justify-content:space-between;gap:36px;font-size:24px;color:#c9ccd1}.ft span{flex:0 1 auto}.ft b{color:#fff;font-weight:600}</style>
+<div class="top"><svg width="76" height="76" viewBox="0 0 24 24" fill="#17181a"><path d="M9 3v11.2A4 4 0 1 0 11 17.6V8h7V3z"/></svg><h1>Departures</h1><p>${d.name}<br>${d.hours} in the air</p>${brand('#17181a', '#fff', '#17181a')}</div>
+<div class="bd"><div class="hd"><span>Plays</span><span>Song</span><span>Artist</span><span>Remarks</span></div>${rows}</div>
+<div class="ft"><span class="cut">Top artist <b>${esc(d.topArtist.name)}</b></span>${d.find ? `<span class="cut">Best DJ find <b>${esc(d.find.title)}</b></span>` : ''}<span style="flex:none">${k} <b>${v}</b></span><span style="flex:none">Total <b>${many(d.plays, 'play')}</b></span></div>`;
+};
+
+// ---- loud ----
+
+skins.loud = d => {
+  const words = d.songs[0].title.toLocaleUpperCase('en').split(/\s+/).filter(Boolean), length = words.join(' ').length;
+  const count = Math.min(words.length, length <= 8 ? 1 : length <= 26 ? 2 : 3);
+  // the split that leaves the longest line shortest
+  let lines = [words.join(' ')], best = Infinity;
+  const split = (at, rest) => {
+    if (at.length === count - 1) {
+      const cuts = [0, ...at, words.length], tried = range(count).map(i => words.slice(cuts[i], cuts[i + 1]).join(' ')), longest = Math.max(...tried.map(l => l.length));
+      if (longest < best) { best = longest; lines = tried; }
+      return;
+    }
+    for (let i = rest; i < words.length; i++) split([...at, i], i + 1);
+  };
+  if (count > 1) split([], 1);
+  lines = lines.map(l => short(l, 24));
+  const high = 500 / lines.length, shift = [0, 0, 26, 26, 0, 0, -24, -24, 8, 8];
+  const word = lines.map((l, i) => `<p style="top:${i * high + 4}px;line-height:${high}px;font-size:${high * 1.2}px" data-wide="${i * high < 230 ? d.songs[0].plays > 999 ? 940 : 1010 : 1440}">${esc(l)}</p>`).join('');
+  const slices = range(10).map(i => `<div class="s" style="top:${i * 50}px"><div style="position:absolute;top:${-i * 50}px;left:${shift[i]}px"><div class="w">${word}</div></div></div>`).join('');
+  const rest = d.songs.slice(1).map(t => `<span class="cut"><b>${num(t.plays)}</b> ${esc(t.title)}</span>`).join('');
+  return {
+    html: `<style>#card{background:#d9ff3d;color:#101400}.s{position:absolute;left:0;width:1600px;height:50.6px;overflow:hidden}.w{width:1600px;height:500px;position:relative}.w p{position:absolute;left:60px;font-family:Impact;white-space:nowrap;transform-origin:0 50%}
+.n{position:absolute;right:62px;top:34px;width:440px;text-align:right}.n b{display:block;font:400 190px/.95 Impact;color:#ff2e88}.n span{display:block;font-size:29px;font-weight:700}
+.b{position:absolute;left:0;right:0;bottom:0;height:206px;background:#101400;color:#d9ff3d;padding:24px 60px;display:flex;justify-content:space-between;gap:50px}.q{font-size:25px;display:grid;grid-template-columns:repeat(2,minmax(0,auto));gap:4px 46px;align-content:center;min-width:0}.q b{font:400 32px Impact;color:#ff6dab;margin-right:8px}.z{font-size:23px;line-height:1.5;align-self:center;flex:0 0 440px}.z div{width:440px}.z b{color:#fff}.b .brand{align-self:center}</style>
+${slices}<div class="n"><b class="cut" data-fit=".5">${num(d.songs[0].plays)}×</b><span class="cut">${esc(d.songs[0].artist)}</span></div><div class="b"><div class="q">${rest}</div><div class="z"><div>${d.name}, <b>${d.hours}</b>, <b>${num(d.plays)}</b> plays</div><div class="cut">Top artist <b>${esc(d.topArtist.name)}</b></div><div class="cut">${find(d, f => `Best DJ find <b>${f}</b>`, n => `<b>${n}</b> different songs`)}</div></div>${brand('#ff6dab', '#d9ff3d', '#d9ff3d')}</div>`,
+    ready() { card.querySelectorAll('.w p').forEach(p => p.style.transform = `scaleX(${p.dataset.wide / p.offsetWidth})`); },
+  };
+};
+
+// ---- metro: every artist is a line ----
+
+skins.metro = d => {
+  const inks = ['#e8352c', '#1668d8', '#f5a800', '#0e9a5b', '#8d47c9'], names = [...new Set(d.songs.map(s => s.artist))], ink = i => inks[names.indexOf(d.songs[i].artist)];
+  const line = (path, c) => `<path d="${path}" stroke="${c}"/>`;
+  const stop = (i, x, y, dy) => `<circle cx="${x}" cy="${y}" r="17" fill="#fff" stroke="#14181f" stroke-width="8"/><text x="${x}" y="${y + dy}" text-anchor="middle"><tspan class="n">${esc(short(d.songs[i].title, 18))}</tspan><tspan x="${x}" dy="28" class="p">${many(d.songs[i].plays, 'play')}</tspan></text>`;
+  const totals = names.map((a, i) => `<li style="--c:${inks[i]}"><b>${esc(a)}</b><i>${num(d.songs.find(s => s.artist === a).artistPlays)}</i></li>`).join('');
+  return `<style>#card{background:#f7f5ef;color:#14181f}.map{position:absolute;left:0;top:0}.n{font:700 30px ${DISP};letter-spacing:-.8px}.p{font:400 21px "Segoe UI"}.map text{paint-order:stroke;stroke:#f7f5ef;stroke-width:9px;stroke-linejoin:round}
+.sd{position:absolute;right:0;top:0;bottom:0;width:500px;background:#14181f;color:#fff;padding:44px 48px 42px;display:flex;flex-direction:column;justify-content:space-between}h1{font:700 60px/1 ${DISP};letter-spacing:-2.4px}.sd p{font-size:22px;line-height:1.4;color:#d5d9df}.sd p b{color:#fff}ul{display:grid;gap:13px;grid-template-columns:minmax(0,1fr)}li{display:flex;align-items:center;font-size:24px}li b{font-weight:600}li:before{content:"";width:54px;height:15px;border-radius:8px;background:var(--c);flex:none;margin-right:16px}li i{margin-left:auto;font-size:21px}</style>
+<svg class="map" width="1100" height="720"><path d="M-10 250C200 200 260 330 470 250S820 210 1110 290V350C900 270 700 270 480 312S200 280 -10 312Z" fill="#cfe4ee"/><g fill="none" stroke-width="22" stroke-linejoin="round">${line('M660 360V760', ink(1))}${line('M-30 670H350L660 360L890 130H1130', ink(3))}${line('M-30 130H430L660 360', ink(1))}${line('M660 360L900 600H1130', ink(4))}${line('M660 360H1130', ink(2))}${line('M-30 560H150L350 360H660', ink(0))}</g>
+${stop(0, 440, 360, 58)}${stop(1, 250, 130, -62)}${stop(2, 890, 360, -62)}${stop(3, 890, 130, -62)}${stop(4, 900, 600, 50)}<circle cx="660" cy="360" r="40" fill="#fff" stroke="#14181f" stroke-width="9"/><g transform="translate(638 342) scale(.43)">${strokes('#e8352c', '#14181f')}</g><text x="716" y="428" class="n">${d.name}</text></svg>
+<div class="sd"><div><h1>My network</h1><p style="margin-top:12px">${d.hours}, ${many(d.plays, 'trip')}</p></div><ul>${totals}</ul><div>${find(d, f => `<p class="cut">New station <b>${f}</b></p><p>opened by the DJ</p>`, () => '')}<p>${d.month ? `<b>${num(d.fresh)}</b> stops visited for the first time` : `<b>${num(d.different)}</b> stops on the map`}</p></div>${brand('#e8352c', '#fff', '#fff')}</div>`;
+};
+
+// ---- foil ----
+
+skins.foil = d => {
+  const top = d.songs[0];
+  const small = d.songs.slice(1).map((t, i) => `<div class="sm" style="left:${640 + i * 226}px;transform:rotate(${[-2, 1.5, -1, 2][i]}deg)"><div class="fr">${cover(t)}<b class="cut" data-fit=".8">${esc(t.title)}</b><span class="cut">${esc(t.artist)}</span><i>${num(t.plays)}</i></div></div>`).join('');
+  return `<style>#card{background:radial-gradient(700px 600px at 330px 360px,#5a3fd6,#1a1147 70%,#120b33);color:#fff}.ry{position:absolute;left:-470px;top:-440px;width:1600px;height:1600px;background:repeating-conic-gradient(#ffffff12 0 6deg,transparent 6deg 12deg);-webkit-mask:radial-gradient(circle,#000 20%,transparent 62%)}
+.bc{position:absolute;left:112px;top:38px;width:450px;height:644px;border-radius:28px;background:conic-gradient(from 20deg at 40% 35%,#8ff5ff,#c9a2ff,#ff9ed8,#ffe08a,#9dffb8,#8ff5ff,#c9a2ff,#ff9ed8,#8ff5ff);transform:rotate(-4deg);box-shadow:0 26px 50px #0009;padding:16px}.ci{height:100%;border-radius:16px;background:#1a1147;padding:18px;position:relative;overflow:hidden}.ci h2{font:700 42px/1.12 ${DISP};letter-spacing:-.035em}.ci>p{font-size:21px;color:#d8cffb;margin:1px 0 12px}.pi{border-radius:10px;overflow:hidden;height:318px;box-shadow:0 0 0 3px #ffffff55}.pi .cov{margin-top:-32px}.mv{display:flex;justify-content:space-between;font-size:23px;padding:9px 0 8px;border-bottom:1px solid #ffffff33}.mv b{font:700 25px ${DISP};color:#ffe08a}.sh{position:absolute;inset:0;background:linear-gradient(115deg,transparent 30%,#8ff5ff44 42%,#ff9ed855 50%,#ffe08a44 57%,transparent 70%);mix-blend-mode:screen}
+.m{position:absolute;left:640px;right:56px;top:44px}h1{font:700 72px/1 ${DISP};letter-spacing:-3px}.m p{font-size:24px;margin-top:11px;color:#d8cffb}.sm{position:absolute;top:230px;width:204px;height:306px;border-radius:16px;padding:7px;background:linear-gradient(140deg,#c9a2ff,#8ff5ff,#ffe08a,#ff9ed8);box-shadow:0 12px 24px #0007}.fr{background:#1a1147;border-radius:10px;height:100%;padding:11px;position:relative}.fr .cov{border-radius:6px}.fr b{display:block;font:650 22px/1.2 ${DISP};letter-spacing:-.6px;margin-top:7px}.fr span{display:block;font-size:17px;color:#d8cffb}.fr i{position:absolute;right:12px;bottom:4px;font:700 28px ${DISP};color:#ffe08a}
+.f{position:absolute;left:640px;right:56px;bottom:42px;display:flex;justify-content:space-between;align-items:center;gap:40px;font-size:22px;line-height:1.4}.f>div:first-child{min-width:0}</style>
+<div class="ry"></div><div class="bc"><div class="ci"><h2 class="cut" data-fit=".6">${esc(top.title)}</h2><p class="cut">${esc(top.artist)}, foil edition</p><div class="pi">${cover(top)}</div><div class="mv"><span>On repeat</span><b>${num(top.plays)}</b></div><div class="mv"><span>Rank</span><b>1 of ${num(d.different)}</b></div><div class="mv" style="border:0"><span>Length</span><b>${top.length}</b></div><div class="sh"></div></div></div>
+<div class="m"><h1>${d.month ? d.name + ' pulls' : 'All time pulls'}</h1><p>${d.hours}, ${many(d.plays, 'play')}, ${d.month ? many(d.fresh, 'new card') : many(d.different, 'different card')}</p></div>${small}<div class="f"><div><div class="cut">Top artist <b>${esc(d.topArtist.name)}</b></div><div class="cut">${find(d, f => `Rare DJ find <b>${f}</b>`, n => `<b>${n}</b> cards in the set`)}</div></div>${brand('#ff9ed8', '#fff', '#fff')}</div>`;
+};
+
+// ---- ticket ----
+
+skins.ticket = d => {
+  const top = d.songs[0], bars = scaled(d), step = 484 / bars.length;
+  const code = bars.map((v, i) => `<rect y="${(8 + i * step).toFixed(1)}" width="${(34 + v * 15).toFixed(0)}" height="${(step * (i % 2 ? .62 : .45)).toFixed(1)}"/>`).join('');
+  const rings = c => range(11).map(i => `<circle r="${40 + i * 30}" fill="none" stroke="${c}" stroke-width="15"/>`).join('');
+  return {
+    html: `<style>#card{background:#1f3fbf}.t{position:absolute;left:44px;top:44px;width:1512px;height:632px;background:#fdf3df;color:#20307a;-webkit-mask:radial-gradient(circle 30px at 1140px 0,#0000 98%,#000) 0 0/100% 51% no-repeat,radial-gradient(circle 30px at 1140px 100%,#0000 98%,#000) 0 100%/100% 51% no-repeat;overflow:hidden}
+.o{position:absolute;left:0;top:0;mix-blend-mode:multiply}.pf{position:absolute;left:1138px;top:38px;bottom:38px;border-left:5px dotted #20307a}
+.l{position:absolute;left:52px;top:40px;width:1050px;bottom:38px;display:flex;flex-direction:column;justify-content:space-between}.l h1{font:900 148px/.88 "Arial Black";letter-spacing:-.075em;width:1000px}.l h3{font:700 40px/1.25 ${DISP};margin-top:18px;max-width:1000px;display:flex}.l h3 u{text-decoration:none;flex:none}.l small{font-size:24px;font-weight:600}
+.s{display:flex;flex-wrap:wrap;gap:10px}.s span{background:#20307a;color:#fdf3df;font-size:23px;font-weight:600;padding:9px 18px 11px;display:flex;max-width:500px}.s i{color:#ff9db5;margin-left:10px}
+.r{position:absolute;left:1180px;right:36px;top:40px;bottom:38px}.r h2{font:900 46px/1 "Arial Black";letter-spacing:-3px;white-space:nowrap}.r p{font-size:21px;margin-top:6px;font-weight:600}.code{position:absolute;left:0;top:104px;width:166px;height:375px;fill:#20307a}
+.v{position:absolute;left:184px;width:116px;top:104px;font-size:18px;line-height:1.25}.v b{display:block;font:700 27px/1.1 ${DISP};margin-bottom:11px}.r .brand{position:absolute;left:0;bottom:0;gap:12px}.r .brand b{font-size:30px}.r .brand span{font-size:16.5px;margin-top:2px}</style>
+<div class="t"><svg class="o" width="1138" height="632"><g transform="translate(860 240)">${rings('#ff4f7b')}</g></svg><svg class="o" width="1138" height="632"><g id="ring" transform="translate(930 330)" opacity=".5">${rings('#2f55e0')}</g></svg>
+<div class="l"><small>Riffle presents, ${d.month ? `all ${d.name} long` : 'the all time tour'}</small><div><h1 data-box="265 .32">${esc(top.title)}</h1><h3><span class="cut">${esc(top.artist)}</span><u>, ${many(top.plays, 'play')}</u></h3></div><div class="s">${d.songs.slice(1).map(t => `<span><em class="cut" style="font-style:normal">${esc(t.title)}</em><i>${num(t.plays)}</i></span>`).join('')}</div></div><div class="pf"></div>
+<div class="r"><h2>${d.month ? d.name.slice(0, 3) + ' ' + d.year : 'All time'}</h2><p>One line for every ${d.month ? 'day' : 'song'}</p><svg class="code" viewBox="0 0 170 500" preserveAspectRatio="none">${code}</svg><div class="v">Hours<b>${d.hoursOnly}</b>Plays<b>${num(d.plays)}</b>Artist<b data-box="62 .6">${esc(d.topArtist.name)}</b>${d.find ? `DJ find<b data-box="62 .6">${esc(d.find.title)}</b>` : `Artists<b>${num(d.artists)}</b>`}${d.month ? `New<b>${num(d.fresh)}</b>` : `Songs<b>${num(d.different)}</b>`}</div>${brand('#ff4f7b', '#20307a', '#20307a', 44)}</div></div>`,
+    seconds: 4, fps: 12,
+    at(t) { const a = t / 4 * Math.PI * 2; card.querySelector('#ring').setAttribute('transform', `translate(${(896 + 34 * Math.cos(a)).toFixed(2)} ${(330 + 34 * Math.sin(a)).toFixed(2)})`); },
+  };
+};
+
+// ---- high score, in letters of its own ----
+
+const GLYPHS = Object.fromEntries(`A 01110 10001 10001 11111 10001 10001 10001|B 11110 10001 10001 11110 10001 10001 11110|C 01110 10001 10000 10000 10000 10001 01110|D 11110 10001 10001 10001 10001 10001 11110|E 11111 10000 10000 11110 10000 10000 11111|F 11111 10000 10000 11110 10000 10000 10000|G 01110 10001 10000 10111 10001 10001 01111|H 10001 10001 10001 11111 10001 10001 10001|I 01110 00100 00100 00100 00100 00100 01110|J 00111 00010 00010 00010 00010 10010 01100|K 10001 10010 10100 11000 10100 10010 10001|L 10000 10000 10000 10000 10000 10000 11111|M 10001 11011 10101 10101 10001 10001 10001|N 10001 11001 10101 10011 10001 10001 10001|O 01110 10001 10001 10001 10001 10001 01110|P 11110 10001 10001 11110 10000 10000 10000|Q 01110 10001 10001 10001 10101 10010 01101|R 11110 10001 10001 11110 10100 10010 10001|S 01111 10000 10000 01110 00001 00001 11110|T 11111 00100 00100 00100 00100 00100 00100|U 10001 10001 10001 10001 10001 10001 01110|V 10001 10001 10001 10001 10001 01010 00100|W 10001 10001 10001 10101 10101 11011 10001|X 10001 01010 00100 00100 00100 01010 10001|Y 10001 01010 00100 00100 00100 00100 00100|Z 11111 00001 00010 00100 01000 10000 11111|0 01110 10001 10001 10001 10001 10001 01110|1 00100 01100 00100 00100 00100 00100 01110|2 01110 10001 00001 00110 01000 10000 11111|3 11110 00001 00001 01110 00001 00001 11110|4 00010 00110 01010 10010 11111 00010 00010|5 11111 10000 11110 00001 00001 10001 01110|6 01110 10000 11110 10001 10001 10001 01110|7 11111 00001 00010 00100 01000 01000 01000|8 01110 10001 10001 01110 10001 10001 01110|9 01110 10001 10001 01111 00001 00001 01110|: 00000 00100 00100 00000 00100 00100 00000|. 00000 00000 00000 00000 00000 00100 00100|, 00000 00000 00000 00000 00100 00100 01000|- 00000 00000 00000 01110 00000 00000 00000|' 00100 00100 00000 00000 00000 00000 00000|! 00100 00100 00100 00100 00100 00000 00100|? 01110 10001 00001 00110 00100 00000 00100|& 01100 10010 10100 01000 10101 10010 01101|( 00010 00100 01000 01000 01000 00100 00010|) 01000 00100 00010 00010 00010 00100 01000|/ 00001 00001 00010 00100 01000 10000 10000|+ 00000 00100 00100 11111 00100 00100 00000|# 01010 01010 11111 01010 11111 01010 01010|_ 00000 00000 00000 00000 00000 00000 11111`.split('|').map(l => { const [c, ...rows] = l.split(' '); return [c, rows]; }));
+
+skins.highscore = d => {
+  const roll = dice(7), pick = list => list[Math.floor(roll() * list.length)];
+  const plain = s => s.normalize('NFD').replace(/[̀-ͯ]/g, '').replace(/[’‘`´]/g, "'").replace(/[–—~|]/g, '-').replace(/\[/g, '(').replace(/\]/g, ')').replace(/ß/g, 'ss').replace(/ø/gi, 'o').toUpperCase();
+  // Text in pixel letters, no wider than room. Alphabets it has no letters for get a console font.
+  const px = (text, size, ink, x, y, room = 1500, cls = '') => {
+    let t = plain(text), s = size;
+    if (![...t].every(c => c === ' ' || GLYPHS[c]))
+      return `<text class="${cls}" x="${x}" y="${y + size * 6.4}" font-family="Consolas,'Yu Gothic UI','Segoe UI'" font-weight="700" font-size="${size * 7.6}" fill="${ink}">${esc(short(text, Math.floor(room / (size * (/[⺀-鿿가-힯]/.test(text) ? 7.6 : 4.2)))))}</text>`;
+    while (t.length * 6 * s > room && s > size - 2) s--;
+    if (t.length * 6 * s > room) t = t.slice(0, Math.floor(room / (6 * s)) - 2).trimEnd() + '..';
+    const rows = Array.isArray(ink) ? ink : [ink], paths = rows.map(() => '');
+    [...t].forEach((c, k) => GLYPHS[c]?.forEach((row, r) => [...row].forEach((v, q) => { if (v === '1') paths[Math.min(rows.length - 1, Math.floor(r * rows.length / 7))] += `M${(k * 6 + q) * s} ${r * s}h${s + .3}v${s + .3}h${-s - .3}z`; })));
+    return `<g class="${cls}" transform="translate(${x} ${y + (size - s) * 3.5})">${paths.map((p, i) => `<path d="${p}" fill="${rows[i]}"/>`).join('')}</g>`;
+  };
+  const inks = ['#ff4d6d', '#ffb52e', '#5dff8f', '#4dd8ff', '#c58bff'];
+  const rows = d.songs.map((t, i) => { const y = 208 + i * 66; return `<g class="hs">${px(['1ST', '2ND', '3RD', '4TH', '5TH'][i], 5, inks[i], 70, y)}${px(String(t.plays).padStart(4, '0'), 5, '#fff', 216, y)}${px(t.title, 5, inks[i], 396, y, 540)}${px(t.artist, 4, '#fff', 960, y + 4, 570)}</g>`; }).join('');
+  const stars = range(90).map(() => `<rect class="st" x="${Math.floor(roll() * 320) * 5}" y="${Math.floor(roll() * 144) * 5}" width="5" height="5" fill="${pick(['#fff', '#7f6bff', '#4dd8ff'])}" opacity="${pick([.25, .5, .8])}"/>`).join('');
+  return {
+    html: `<style>#card{background:radial-gradient(circle at 50% 40%,#1b1040,#07040f 75%)}.a{position:absolute;inset:0}.sc{position:absolute;inset:0;background:repeating-linear-gradient(0deg,#0004 0 2px,transparent 2px 5px)}.bx{position:absolute;right:62px;bottom:36px}</style>
+<svg class="a" width="1600" height="720" shape-rendering="crispEdges">${stars}${px('HIGH SCORES', 13, ['#fff4a8', '#ffd23f', '#ff9a2e', '#ff4d6d', '#d42c8f'], 66, 56, 1500, 'ti')}${px(d.name, 6, '#4dd8ff', 1160, 56)}${px(d.hours, 6, '#ff4d6d', 1160, 116)}${rows}${px('PLAYER ONE LOVES ' + d.topArtist.name, 4, '#ffb52e', 70, 572, 1090)}${px(d.find ? 'BONUS FIND: ' + d.find.title : num(d.different) + ' DIFFERENT SONGS', 4, '#5dff8f', 70, 628, 1090)}</svg><div class="sc"></div><div class="bx">${brand('#ff4d6d', '#fff', '#fff')}</div>`,
+    seconds: 3, fps: 12,
+    at(t) {
+      const beat = Math.floor(t * 4 + 1e-6), frame = Math.floor(t * 12 + 1e-6);
+      card.querySelectorAll('.hs').forEach((g, i) => g.style.opacity = t > .3 && beat % 6 === i && frame % 3 !== 1 ? .25 : 1);
+      card.querySelectorAll('.st').forEach((r, i) => { r.from ??= +r.getAttribute('x'); const x = ((r.from - i % 3 * 1600 * t / 3) % 1600 + 1600) % 1600; r.setAttribute('x', Math.floor(x / 5) * 5); });
+      card.querySelector('.ti').style.filter = `hue-rotate(${frame * 10}deg)`;
+    },
+  };
+};
+
+// ---- decks, with each song's own waveform ----
+
+skins.decks = d => {
+  const inks = [['#ff5a36', '#ffd0a8'], ['#2f8bff', '#c0e4ff'], ['#e04fd0', '#ffd3f6'], ['#ffc02e', '#fff0c0'], ['#22c98a', '#c5ffe6']], n = 440, W = 1120, H = 88;
+  const heights = (song, i) => {
+    if (song.wave?.length >= 100) {
+      const raw = range(n).map(k => { const from = Math.floor(k * song.wave.length / n), part = song.wave.slice(from, Math.max(from + 1, Math.floor((k + 1) * song.wave.length / n))); return part.reduce((a, b) => a + b, 0) / part.length; });
+      const top = Math.max(.01, ...raw);
+      return raw.map(v => Math.max(.04, (v / top) ** 1.4));
+    }
+    const roll = dice(i + 3), parts = range(14).map(() => .35 + roll() * .65);
+    return range(n).map(k => Math.max(.04, parts[Math.floor(k * 14 / n)] * (.45 + .55 * Math.abs(Math.cos(k * Math.PI / 8)) ** 3) * (.75 + .25 * roll())));
+  };
+  const rows = d.songs.map((t, i) => {
+    const h = heights(t, i), wave = scale => range(2 * n).map(k => `M${((k + .5) * W / n).toFixed(1)} ${(H / 2 - h[k % n] * scale * H / 2).toFixed(1)}V${(H / 2 + h[k % n] * scale * H / 2).toFixed(1)}`).join('');
+    return `<div class="dk"><div class="cv">${cover(t)}</div><div class="tt"><b class="cut" data-fit=".75">${esc(t.title)}</b><span class="cut">${esc(t.artist)}</span></div><div class="wv"><svg class="roll" width="${2 * W}" height="${H}" stroke-width="1.8"><path d="${wave(1)}" stroke="${inks[i][0]}"/><path d="${wave(.4)}" stroke="${inks[i][1]}"/></svg></div><i class="cut" data-fit=".5">${num(t.plays)}</i></div>`;
+  }).join('');
+  return {
+    html: `<style>#card{background:#16181b;color:#f2f3f5}.hd{position:absolute;left:44px;right:44px;top:24px;display:flex;align-items:center;gap:40px}h1{font:700 62px/1.1 ${DISP};letter-spacing:-2.5px;flex:none}.hd p{font-size:21px;line-height:1.3;color:#c5c9cf}.hd p b{color:#fff}.hd .brand{margin-left:auto}.hd>div:nth-child(2){flex:0 1 auto;min-width:0}
+.dks{position:absolute;left:0;right:0;top:122px;bottom:0;display:flex;flex-direction:column;gap:6px}.dk{flex:1;background:#0c0d0f;display:flex;align-items:center;overflow:hidden}.cv{width:114px;flex:none}.tt{width:262px;padding:0 14px 0 22px;flex:none}.tt b{display:block;font:650 28px/1.2 ${DISP};letter-spacing:-.7px}.tt span{display:block;font-size:19px;color:#b7bcc4}.wv{flex:1;height:${H}px;overflow:hidden}.dk i{width:128px;padding:0 8px;text-align:center;font:700 58px/1.1 ${DISP};letter-spacing:-2px}
+.ph{position:absolute;top:122px;bottom:0;left:900px;width:4px;background:#fff;box-shadow:0 0 14px #fff}</style>
+<div class="hd"><h1>${d.month ? d.name + ' set' : 'All time set'}</h1><div><p class="cut">Headliner <b>${esc(d.topArtist.name)}</b></p><p class="cut">${find(d, f => `Best DJ find <b>${f}</b>`, n => `<b>${n}</b> different songs`)}</p></div><p style="flex:none"><b>${d.hours}</b> in the mix<br><b>${num(d.plays)}</b> plays, ${d.month ? `<b>${num(d.fresh)}</b> new` : `<b>${num(d.artists)}</b> artists`}</p>${brand('#ff5a36', '#fff', '#fff')}</div><div class="dks">${rows}</div><div class="ph"></div>`,
+    seconds: 4, fps: 15,
+    at(t) {
+      card.querySelectorAll('.roll').forEach(r => r.style.transform = `translateX(${-W * t / 4}px)`);
+      const beat = Math.max(0, Math.cos(t * Math.PI * 4)) ** 6;
+      card.querySelectorAll('.dk i').forEach(e => e.style.color = beat > .45 ? '#fff' : '#c9ccd2');
+    },
+  };
+};
+
+// ---- skyline ----
+
+skins.skyline = d => {
+  const roll = dice(11);
+  let bars = scaled(d);
+  // songs come sorted by plays, a city doesn't
+  if (!d.month) bars = bars.map((v, i) => [v, (i * 11 + 20) % 31]).sort((a, b) => a[1] - b[1]).map(b => b[0]);
+  const W = 1600 / bars.length, most = Math.max(...bars), across = Math.floor((W - 14) / 12.5);
+  const city = bars.map((v, i) => {
+    const x = i * W, h = Math.round(66 + v * 27), y = 606 - h, c = ['#2a1b4a', '#33205a', '#231640'][i % 3];
+    const roof = ['', `<path d="M${(x + W / 2).toFixed(0)} ${y - 34}V${y}" stroke="${c}" stroke-width="4"/>`, `<path d="M${x.toFixed(0)} ${y + 1}L${(x + W / 2).toFixed(0)} ${y - 20}L${(x + W).toFixed(0)} ${y + 1}Z" fill="${c}"/>`][i % 3];
+    const lights = range(Math.floor((h - 14) / 18)).flatMap(r => range(across).map(k => { const on = roll() < .62; return `<rect${on ? ' class="wi"' : ''} x="${(x + (W - across * 12.5 + 5) / 2 + k * 12.5).toFixed(1)}" y="${y + 12 + r * 18}" width="7.5" height="10" fill="${on ? v === most ? '#ff8a5c' : '#ffd98a' : '#1a1030'}"/>`; })).join('');
+    return `${roof}<rect x="${x.toFixed(1)}" y="${y}" width="${(W + .6).toFixed(1)}" height="${h + 2}" fill="${c}"/>${lights}`;
+  }).join('');
+  const [k, v] = fresh(d);
+  return {
+    html: `<style>#card{background:linear-gradient(180deg,#2b2466 0%,#7a3f94 34%,#e8678a 60%,#ffb26b 84%);color:#fff}.s{position:absolute;inset:0}.moon{position:absolute;left:640px;top:64px;width:300px;height:300px;border-radius:50%;overflow:hidden;box-shadow:0 0 90px #ffd9a0aa}.h{position:absolute;left:54px;top:40px}h1{font:700 92px/.95 ${DISP};letter-spacing:-4px}.h p{font-size:25px;line-height:1.4;margin-top:16px}
+ul{position:absolute;left:1000px;right:40px;top:42px}li{display:flex;align-items:baseline;margin-bottom:9px}li em{font:700 30px ${DISP};min-width:56px;padding-right:14px;color:#ffe0a3;flex:none}li b{font:650 29px/1.35 ${DISP};letter-spacing:-.7px}li span{font-size:20px;margin-left:11px}.f{position:absolute;left:0;right:0;bottom:0;height:115px;background:#160d2b;display:flex;align-items:center;justify-content:space-between;gap:36px;padding:0 54px;font-size:22px}</style>
+<div class="moon">${cover(d.songs[0])}</div><svg class="s" width="1600" height="720">${city}</svg><div class="h"><h1>${d.name}</h1><p><b>${d.hours}</b>, ${many(d.plays, 'play')}<br>${barNote(d, 'Every tower').replace('. ', '.<br>')}</p></div><ul>${d.songs.map(t => `<li><em>${num(t.plays)}</em><b>${esc(t.title)}</b><span>${esc(t.artist)}</span></li>`).join('')}</ul>
+<div class="f"><span class="cut">Top artist <b>${esc(d.topArtist.name)}</b></span>${d.find ? `<span class="cut">Best DJ find <b>${esc(d.find.title)}</b></span>` : ''}<span style="flex:none">${k} <b>${v}</b></span>${brand('#ff8a5c', '#fff', '#fff')}</div>`,
+    seconds: 4, fps: 10,
+    at(t) { card.querySelectorAll('.wi').forEach((w, i) => { if (i % 9 === 0) w.style.fill = (t - i * .37 % 4 + 4) % 4 < 1.3 ? '#1a1030' : ''; }); },
+  };
+};
+
+// ---- what Riffle calls ----
+
+let shown = null, playing = 0;
+
+async function draw(skin, data, note) {
+  cancelAnimationFrame(playing);
+  const made = skins[skin](data);
+  shown = typeof made === 'string' ? { html: made } : made;
+  card.innerHTML = shown.html;
+  card.className = note ? 'locked' : '';
+  lock.style.display = note ? 'grid' : 'none';
+  if (note) {
+    lock.firstChild.textContent = note.title;
+    lock.lastChild.textContent = note.text;
+  }
+  await Promise.all([...card.querySelectorAll('img')].map(i => i.decode().catch(() => { })));
+  await document.fonts.ready;
+  fit();
+  shown.ready?.();
+  return JSON.stringify({ seconds: shown.seconds ?? 0, fps: shown.fps ?? 0 });
+}
+
+function at(t) {
+  shown?.at?.(t);
+  return new Promise(done => requestAnimationFrame(() => done(true)));
+}
+
+function play() {
+  if (!shown?.at)
+    return;
+  let last = -1;
+  const step = now => {
+    const frame = Math.floor(now / 1000 * shown.fps) % (shown.seconds * shown.fps);
+    if (frame !== last) shown.at((last = frame) / shown.fps);
+    playing = requestAnimationFrame(step);
+  };
+  playing = requestAnimationFrame(step);
+}
+
+const size = () => { card.style.transform = lock.style.transform = innerWidth === 1600 ? '' : `scale(${innerWidth / 1600})`; };
+addEventListener('resize', size);
+size();
+</script>

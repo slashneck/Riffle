@@ -13,7 +13,7 @@
     <ApplicationIcon>Assets\riffle.ico</ApplicationIcon>
     <SatelliteResourceLanguages>en</SatelliteResourceLanguages>
 
-    <Version>1.2.4</Version>
+    <Version>1.2.5</Version>
     <Product>Riffle</Product>
     <AssemblyTitle>Riffle</AssemblyTitle>
     <Description>A true shuffle for your SoundCloud</Description>
@@ -27,6 +27,7 @@
   <ItemGroup>
     <EmbeddedResource Include="Web\player.html" LogicalName="Riffle.player.html" />
     <EmbeddedResource Include="Web\tap.js" LogicalName="Riffle.tap.js" />
+    <EmbeddedResource Include="Web\cards.html" LogicalName="Riffle.cards.html" />
     <Resource Include="Assets\riffle.ico" />
   </ItemGroup>
 

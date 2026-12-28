@@ -1,0 +1,101 @@
+<Window x:Class="Riffle.Views.CardWindow"
+        xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        xmlns:themes="clr-namespace:Riffle.Themes"
+        xmlns:web="clr-namespace:Microsoft.Web.WebView2.Wpf;assembly=Microsoft.Web.WebView2.Wpf"
+        Title="Riffle card"
+        Width="1000" SizeToContent="Height"
+        ResizeMode="CanMinimize"
+        WindowStartupLocation="CenterScreen"
+        Icon="/Assets/riffle.ico"
+        Background="{StaticResource BaseBrush}"
+        Foreground="{StaticResource TextBrush}"
+        FontFamily="{StaticResource UiFont}"
+        UseLayoutRounding="True">
+    <Window.Resources>
+        <Style x:Key="SkinTile" TargetType="RadioButton">
+            <Setter Property="Cursor" Value="Hand" />
+            <Setter Property="FocusVisualStyle" Value="{x:Null}" />
+            <Setter Property="Template">
+                <Setter.Value>
+                    <ControlTemplate TargetType="RadioButton">
+                        <StackPanel Margin="3,0" Background="Transparent">
+                            <Border x:Name="Frame" BorderThickness="2" BorderBrush="Transparent" CornerRadius="6" Padding="2">
+                                <Grid Height="38" Background="{StaticResource ChipBrush}">
+                                    <Image x:Name="Picture" Source="{Binding Picture}" Stretch="UniformToFill" />
+                                    <TextBlock x:Name="Lock" Text="&#xE72E;" FontFamily="{StaticResource IconFont}" FontSize="13"
+                                               HorizontalAlignment="Center" VerticalAlignment="Center" Visibility="Collapsed" />
+                                </Grid>
+                            </Border>
+                            <TextBlock x:Name="Label" Text="{Binding Name}" FontSize="11" HorizontalAlignment="Center" Margin="0,3,0,0"
+                                       Foreground="{StaticResource SubtleTextBrush}" TextTrimming="CharacterEllipsis" />
+                            <TextBlock Text="{Binding Note}" FontSize="10" HorizontalAlignment="Center" Foreground="{StaticResource MutedTextBrush}" />
+                        </StackPanel>
+                        <ControlTemplate.Triggers>
+                            <DataTrigger Binding="{Binding Locked}" Value="True">
+                                <Setter TargetName="Picture" Property="Opacity" Value="0.3" />
+                                <Setter TargetName="Lock" Property="Visibility" Value="Visible" />
+                            </DataTrigger>
+                            <Trigger Property="IsMouseOver" Value="True">
+                                <Setter TargetName="Label" Property="Foreground" Value="{StaticResource TextBrush}" />
+                            </Trigger>
+                            <Trigger Property="IsChecked" Value="True">
+                                <Setter TargetName="Frame" Property="BorderBrush" Value="{Binding Path=(themes:Theme.Accent)}" />
+                                <Setter TargetName="Label" Property="Foreground" Value="{Binding Path=(themes:Theme.Accent)}" />
+                            </Trigger>
+                        </ControlTemplate.Triggers>
+                    </ControlTemplate>
+                </Setter.Value>
+            </Setter>
+        </Style>
+    </Window.Resources>
+
+    <StackPanel Margin="20,18,20,20">
+        <Grid Margin="0,0,0,14">
+            <StackPanel Orientation="Horizontal" HorizontalAlignment="Left">
+                <Border Style="{StaticResource SegmentGroup}">
+                    <StackPanel Orientation="Horizontal">
+                        <RadioButton x:Name="AllTime" Style="{StaticResource Segment}" GroupName="period" Content="All time" Checked="OnPeriod" />
+                        <RadioButton x:Name="Monthly" Style="{StaticResource Segment}" GroupName="period" Content="Month" Checked="OnPeriod" />
+                    </StackPanel>
+                </Border>
+                <StackPanel x:Name="Months" Orientation="Horizontal" Margin="12,0,0,0" Visibility="Collapsed">
+                    <Button x:Name="Earlier" Style="{StaticResource IconButton}" Content="&#xE76B;" FontSize="10" Click="OnEarlier" AutomationProperties.Name="Earlier month" />
+                    <TextBlock x:Name="MonthText" FontSize="12.5" MinWidth="110" TextAlignment="Center" VerticalAlignment="Center" />
+                    <Button x:Name="Later" Style="{StaticResource IconButton}" Content="&#xE76C;" FontSize="10" Click="OnLater" AutomationProperties.Name="Later month" />
+                </StackPanel>
+            </StackPanel>
+            <TextBlock x:Name="Hint" Style="{StaticResource Note}" HorizontalAlignment="Right" VerticalAlignment="Center" />
+        </Grid>
+
+        <Grid Height="425" Background="{StaticResource ChipBrush}">
+            <TextBlock x:Name="Empty" Text="Getting your card ready" Style="{StaticResource Note}" HorizontalAlignment="Center" VerticalAlignment="Center" />
+            <web:WebView2 x:Name="Preview" Visibility="Hidden" DefaultBackgroundColor="#0B0C0F" />
+        </Grid>
+
+        <ItemsControl x:Name="Skins" Margin="-3,14,-3,0">
+            <ItemsControl.ItemsPanel>
+                <ItemsPanelTemplate>
+                    <UniformGrid Rows="1" />
+                </ItemsPanelTemplate>
+            </ItemsControl.ItemsPanel>
+            <ItemsControl.ItemTemplate>
+                <DataTemplate>
+                    <RadioButton Style="{StaticResource SkinTile}" GroupName="skin" IsChecked="{Binding Chosen, Mode=TwoWay}" Click="OnSkin"
+                                 ToolTip="{Binding Goal}" AutomationProperties.Name="{Binding Name}" />
+                </DataTemplate>
+            </ItemsControl.ItemTemplate>
+        </ItemsControl>
+
+        <Grid Margin="0,18,0,0">
+            <TextBlock x:Name="Status" FontSize="12.5" Foreground="{StaticResource SubtleTextBrush}" VerticalAlignment="Center" Margin="0,0,520,0" TextTrimming="CharacterEllipsis" />
+            <StackPanel Orientation="Horizontal" HorizontalAlignment="Right">
+                <Button Style="{StaticResource TextButton}" Content="Copy link to Riffle" VerticalAlignment="Center" Click="OnCopyLink" />
+                <Button x:Name="SaveGif" Style="{StaticResource TextButton}" Content="Save GIF" VerticalAlignment="Center" Click="OnSaveGif" />
+                <Button x:Name="CopyGif" Style="{StaticResource TextButton}" Content="Copy GIF" VerticalAlignment="Center" Click="OnCopyGif" />
+                <Button x:Name="Save" Style="{StaticResource TextButton}" Content="Save picture" VerticalAlignment="Center" Click="OnSave" />
+                <Button x:Name="Copy" Style="{StaticResource PrimaryButton}" Content="Copy picture" MinWidth="120" Margin="12,0,0,0" Click="OnCopy" />
+            </StackPanel>
+        </Grid>
+    </StackPanel>
+</Window>

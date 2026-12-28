@@ -2,6 +2,7 @@ using System.ComponentModel;
 using System.Runtime.CompilerServices;
 using System.Text.Json;
 using System.Windows.Threading;
+using Riffle.Cards;
 using Riffle.Core;
 using Riffle.Services;
 using Riffle.Themes;
@@ -89,6 +90,8 @@ public sealed class Player : INotifyPropertyChanged, IDisposable
     readonly Dictionary<long, string> pickReasons = [];
     int sinceDj;
     bool picking, waitingForPick;
+    double heardMs;
+    bool firstListen;
 
     public Player(Settings settings, Library library, PlayerHost host, SynchronizationContext ui)
     {
@@ -468,6 +471,64 @@ public sealed class Player : INotifyPropertyChanged, IDisposable
         ShowNotice("Kept in DJ finds");
     }
 
+    // ---- share cards ----
+
+    public string CardSkin
+    {
+        get => settings.CardSkin;
+        set { settings.CardSkin = value; settings.Save(); }
+    }
+
+    public bool MonthlyRecap
+    {
+        get => settings.MonthlyRecap;
+        set
+        {
+            if (settings.MonthlyRecap == value)
+                return;
+            BankMonths();
+            settings.MonthlyRecap = value;
+            settings.RecapSince = value ? DateTime.Now : null;
+            settings.Save();
+            Changed();
+        }
+    }
+
+    public void DeleteRecapHistory()
+    {
+        BankMonths();
+        ListeningLog.Delete();
+        if (settings.MonthlyRecap)
+            settings.RecapSince = DateTime.Now;
+        settings.Save();
+        Changed(nameof(MonthlyRecap));
+    }
+
+    public bool IsUnlocked(CardSkin skin) => skin.Goal.Length == 0 || settings.UnlockedSkins.Contains(skin.Id);
+
+    public double SkinProgress(CardSkin skin) =>
+        skin.Have?.Invoke(Library) ?? settings.RecapMonths + FullMonths();
+
+    int FullMonths() => settings.RecapSince is null ? 0 : Cards.CardSkin.FullMonths(settings.RecapSince, ListeningLog.Read(), DateTime.Now);
+
+    // finished months stay counted when the recap is switched off or its history deleted
+    void BankMonths() => settings.RecapMonths += FullMonths();
+
+    // Once unlocked a skin stays, whatever happens to the counts later.
+    public void UnlockSkins(bool announce)
+    {
+        var fresh = Cards.CardSkin.All.Where(s => !IsUnlocked(s) && (s.Have is not null || RecapMayBeReady(s)) && SkinProgress(s) >= s.Need).ToList();
+        if (fresh.Count == 0)
+            return;
+        settings.UnlockedSkins.AddRange(fresh.Select(s => s.Id));
+        settings.Save();
+        if (announce)
+            ShowNotice(fresh.Count == 1 ? $"New card skin: {fresh[0].Name}" : $"{fresh.Count} new card skins");
+    }
+
+    // saves reading the whole log after every song
+    bool RecapMayBeReady(CardSkin skin) => settings.RecapSince is { } since && since.AddMonths((int)skin.Need - settings.RecapMonths) <= DateTime.Now.AddDays(1);
+
     // ---- DJ finds on SoundCloud ----
 
     public bool SavingFinds => cloud.Busy;
@@ -833,6 +894,7 @@ public sealed class Player : INotifyPropertyChanged, IDisposable
 
     void SetCurrent(Track track)
     {
+        FinishListen();
         current = track;
         duration = track.Seconds * 1000.0;
         position = 0;
@@ -1140,16 +1202,24 @@ public sealed class Player : INotifyPropertyChanged, IDisposable
         lastProgress = Environment.TickCount64;
         if (scrubbing)
             return;
+        double before = position;
         position = m.GetProperty("pos").GetDouble();
         TimeChanged();
+
+        // only what was really heard adds up, jumping ahead doesn't
+        double step = position - before is > 0 and < 3000 ? position - before : 0;
+        heardMs += step;
+        if (counted)
+            Library.TotalMinutes += step / 60000;
 
         if (!counted && position > Math.Min(30000, duration * 0.5))
         {
             counted = true;
+            firstListen = !Library.Plays.ContainsKey(current.Id);
             Library.LastPlayed[current.Id] = DateTime.UtcNow;
             Library.Plays[current.Id] = Library.Plays.GetValueOrDefault(current.Id) + 1;
             Library.TotalPlays++;
-            Library.TotalMinutes += current.Seconds / 60.0;
+            Library.TotalMinutes += heardMs / 60000;
         }
 
         // hand over to the next song early enough for the two to overlap
@@ -1169,6 +1239,23 @@ public sealed class Player : INotifyPropertyChanged, IDisposable
             }
         }
     }
+
+    // The song is over or left: note it for the recap and see whether it unlocked a card skin.
+    void FinishListen()
+    {
+        if (counted && current is { } track)
+        {
+            if (settings.MonthlyRecap)
+                ListeningLog.Add(new Listen(DateTime.Now, track.Id, (int)(heardMs / 1000), IsDjFind(track.Id), firstListen));
+            UnlockSkins(announce: true);
+        }
+        counted = false;
+        heardMs = 0;
+    }
+
+    bool IsDjFind(long id) =>
+        pickReasons.TryGetValue(id, out var reason) && reason.StartsWith("New", StringComparison.Ordinal)
+        || Library.Sources.FirstOrDefault(s => s.Url == Library.DjFindsUrl)?.Tracks.Contains(id) == true;
 
     void OnFinished(long id)
     {
@@ -1601,6 +1688,7 @@ public sealed class Player : INotifyPropertyChanged, IDisposable
 
     public void Dispose()
     {
+        FinishListen();
         settings.WasPlaying = playing;
         artRequest?.Cancel();
         noticeTimer?.Cancel();

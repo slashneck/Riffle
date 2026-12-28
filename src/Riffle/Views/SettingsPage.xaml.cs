@@ -3,6 +3,7 @@ using System.Reflection;
 using System.Windows;
 using System.Windows.Controls;
 using Riffle.Controls;
+using Riffle.Core;
 using Riffle.Playback;
 using Riffle.Services;
 
@@ -125,7 +126,7 @@ public partial class SettingsPage : UserControl
     void OnChanged(object? sender, PropertyChangedEventArgs e)
     {
         if (e.PropertyName is nameof(Player.NeverCount) or nameof(Player.SignedIn) or nameof(Player.AccountName) or nameof(Player.AdsBlocked)
-            or nameof(Player.SavingFinds) or nameof(Player.SaveStatus) or nameof(Player.DjPlaylistLabel))
+            or nameof(Player.SavingFinds) or nameof(Player.SaveStatus) or nameof(Player.DjPlaylistLabel) or nameof(Player.MonthlyRecap))
             Fill();
     }
 
@@ -158,7 +159,19 @@ public partial class SettingsPage : UserControl
             ? "Nothing counted yet."
             : $"{library.TotalPlays:N0} plays  ·  {library.TotalMinutes / 60:0.#} hours  ·  {library.Plays.Count:N0} different songs";
 
+        RecapHistory.Visibility = ListeningLog.Exists ? Visibility.Visible : Visibility.Collapsed;
+
         filling = false;
+    }
+
+    void OnCard(object sender, RoutedEventArgs e) => CardWindow.Open(player);
+
+    void OnDeleteRecap(object sender, RoutedEventArgs e)
+    {
+        window.HoldOpen(true);
+        if (DarkDialog.Show("Delete recap history?", "The list of what you played and when is deleted, and with it the cards of past months. This can't be undone. Your play counts stay.", "Delete", "Cancel"))
+            player.DeleteRecapHistory();
+        window.HoldOpen(false);
     }
 
     void OnMode(object sender, RoutedEventArgs e)

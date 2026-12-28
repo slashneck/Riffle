@@ -51,6 +51,7 @@ Riffle is a true shuffle for your SoundCloud. Paste your playlists, merge as man
 - **Your place is kept.** Close it and pick up mid round tomorrow.
 - **Other shuffle styles.** Spread artists apart, or hear what you've played least first. Give a playlist more weight if you want more of it.
 - **Hotkeys and an overlay.** Set keys for play, pause, next and previous, and one that shows what's playing in a corner of the screen, over games too. All off until you set them.
+- **Share cards.** Turn your listening into a picture: top songs, favorite artist, best DJ find. Ten skins, nine of them unlocked by listening, and the four rare ones also come as GIFs. Switch on the monthly recap in Settings for a card every month.
 - **Ultra performance.** One switch in Settings turns off covers, animations and the level meter, so it's just the music.
 - Colors that follow the cover, a sleep timer, media keys and the Windows media flyout.
 
@@ -82,7 +83,7 @@ For updates it asks `api.github.com` every few hours whether there's a new versi
 
 Signing in is optional and happens on SoundCloud's own page. Riffle never sees your password. The session stays in Riffle's browser profile on your PC, and Sign out in Settings removes it.
 
-Your library, settings and listening counts live in `%AppData%\Riffle`, and the browser profile in `%LocalAppData%\Riffle`. Song details only, never audio. If something goes wrong, the details go in `errors.log` in the same folder and stay on your PC.
+Your library, settings and listening counts live in `%AppData%\Riffle`, and the browser profile in `%LocalAppData%\Riffle`. Song details only, never audio. The monthly recap is off by default. With it on, Riffle also keeps a list of each song you play and when, in `listening.jsonl` in the same folder. It never leaves your PC, and Settings has a button to delete it. Cards are drawn on your PC and go nowhere unless you share them. If something goes wrong, the details go in `errors.log` in the same folder and stay on your PC.
 
 ## Using it
 
